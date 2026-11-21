@@ -7,7 +7,6 @@ const { Server } = require("socket.io");
 const connectDB = require("./db");
 const deviceRoutes = require("./routes/deviceRoutes");
 const telemetryRoutes = require("./routes/telemetryRoutes");
-const deviceRoutes = require("./routes/deviceRoutes");
 
 // Load environment variables
 dotenv.config();
