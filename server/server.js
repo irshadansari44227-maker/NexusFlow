@@ -4,9 +4,10 @@ const cors = require("cors");
 const dotenv = require("dotenv");
 const http = require("http");
 const { Server } = require("socket.io");
+
 const connectDB = require("./db");
 const deviceRoutes = require("./routes/deviceRoutes");
-const telemetryRoutes = require("./routes/telemetryRoutes");
+const createTelemetryRoutes = require("./routes/telemetryRoutes");
 
 // Load environment variables
 dotenv.config();
@@ -26,9 +27,10 @@ const io = new Server(server, {
 // Middleware
 app.use(cors());
 app.use(express.json());
+
+// API routes
 app.use("/api/devices", deviceRoutes);
-app.use("/api/telemetry", telemetryRoutes);
-app.use("/api/devices", deviceRoutes);
+app.use("/api/telemetry", createTelemetryRoutes(io));
 
 // Home route
 app.get("/", (req, res) => {

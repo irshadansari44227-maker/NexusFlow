@@ -1,6 +1,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
+import { io } from "socket.io-client";
 import {
   Activity,
   Cpu,
@@ -36,6 +37,7 @@ ChartJS.register(
 );
 
 const API_URL = "http://localhost:5000/api";
+const SOCKET_URL = "http://localhost:5000";
 
 function App() {
   const [devices, setDevices] = useState([]);
@@ -63,8 +65,41 @@ function App() {
     }
   };
 
+  // Initial dashboard data
   useEffect(() => {
     fetchDashboardData();
+  }, []);
+
+  // Real-time Socket.IO connection
+  useEffect(() => {
+    const socket = io(SOCKET_URL);
+
+    socket.on("connect", () => {
+      console.log("NexusFlow live connection established:", socket.id);
+    });
+
+    socket.on("new-telemetry", (newReading) => {
+      console.log("New telemetry received:", newReading);
+
+      setTelemetry((currentTelemetry) => {
+        const updatedTelemetry = [
+          newReading,
+          ...currentTelemetry.filter(
+            (item) => item._id !== newReading._id
+          ),
+        ];
+
+        return updatedTelemetry.slice(0, 100);
+      });
+    });
+
+    socket.on("connect_error", (err) => {
+      console.error("Socket connection error:", err.message);
+    });
+
+    return () => {
+      socket.disconnect();
+    };
   }, []);
 
   const onlineDevices = devices.filter(
@@ -280,7 +315,7 @@ function App() {
               </div>
               <span className="live-tag">
                 <span className="pulse-dot" />
-                DATA
+                LIVE DATA
               </span>
             </div>
 
