@@ -6,7 +6,7 @@ const http = require("http");
 const { Server } = require("socket.io");
 
 const connectDB = require("./db");
-const deviceRoutes = require("./routes/deviceRoutes");
+const createDeviceRoutes = require("./routes/deviceRoutes");
 const createTelemetryRoutes = require("./routes/telemetryRoutes");
 
 // Load environment variables
@@ -20,7 +20,7 @@ const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
     origin: "http://localhost:5173",
-    methods: ["GET", "POST"],
+    methods: ["GET", "POST", "PATCH"],
   },
 });
 
@@ -28,8 +28,8 @@ const io = new Server(server, {
 app.use(cors());
 app.use(express.json());
 
-// API routes
-app.use("/api/devices", deviceRoutes);
+// API routes with Socket.IO
+app.use("/api/devices", createDeviceRoutes(io));
 app.use("/api/telemetry", createTelemetryRoutes(io));
 
 // Home route

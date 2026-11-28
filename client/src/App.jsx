@@ -45,6 +45,7 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // Fetch dashboard data
   const fetchDashboardData = async () => {
     try {
       setError("");
@@ -78,6 +79,7 @@ function App() {
       console.log("NexusFlow live connection established:", socket.id);
     });
 
+    // Receive new telemetry
     socket.on("new-telemetry", (newReading) => {
       console.log("New telemetry received:", newReading);
 
@@ -93,6 +95,42 @@ function App() {
       });
     });
 
+    // Receive newly added device
+    socket.on("device-added", (newDevice) => {
+      console.log("New device received:", newDevice);
+
+      setDevices((currentDevices) => {
+        const exists = currentDevices.some(
+          (device) => device.deviceId === newDevice.deviceId
+        );
+
+        if (exists) return currentDevices;
+
+        return [newDevice, ...currentDevices];
+      });
+    });
+
+    // Receive device status updates
+    socket.on("device-status-updated", (updatedDevice) => {
+      console.log("Device status updated:", updatedDevice);
+
+      setDevices((currentDevices) => {
+        const exists = currentDevices.some(
+          (device) => device.deviceId === updatedDevice.deviceId
+        );
+
+        if (!exists) {
+          return [updatedDevice, ...currentDevices];
+        }
+
+        return currentDevices.map((device) =>
+          device.deviceId === updatedDevice.deviceId
+            ? updatedDevice
+            : device
+        );
+      });
+    });
+
     socket.on("connect_error", (err) => {
       console.error("Socket connection error:", err.message);
     });
@@ -102,6 +140,7 @@ function App() {
     };
   }, []);
 
+  // Device statistics
   const onlineDevices = devices.filter(
     (device) => device.status === "online"
   ).length;
@@ -110,6 +149,7 @@ function App() {
     (device) => device.status === "offline"
   ).length;
 
+  // Latest sensor readings
   const latestTemperature = telemetry.find(
     (item) => item.sensorType.toLowerCase() === "temperature"
   );
@@ -118,6 +158,7 @@ function App() {
     (item) => item.sensorType.toLowerCase() === "humidity"
   );
 
+  // Temperature chart data
   const temperatureReadings = useMemo(
     () =>
       [...telemetry]
