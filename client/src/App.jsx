@@ -14,6 +14,9 @@ import {
   Radio,
   Clock,
   AlertCircle,
+  Plus,
+  X,
+  LoaderCircle,
 } from "lucide-react";
 import {
   Chart as ChartJS,
@@ -39,11 +42,25 @@ ChartJS.register(
 const API_URL = "http://localhost:5000/api";
 const SOCKET_URL = "http://localhost:5000";
 
+const initialForm = {
+  deviceId: "",
+  name: "",
+  type: "",
+  location: "",
+};
+
 function App() {
   const [devices, setDevices] = useState([]);
   const [telemetry, setTelemetry] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  // Add device form states
+  const [showAddDevice, setShowAddDevice] = useState(false);
+  const [formData, setFormData] = useState(initialForm);
+  const [savingDevice, setSavingDevice] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
 
   // Fetch dashboard data
   const fetchDashboardData = async () => {
@@ -139,6 +156,101 @@ function App() {
       socket.disconnect();
     };
   }, []);
+
+  // Handle form input changes
+  const handleInputChange = (event) => {
+    const { name, value } = event.target;
+
+    setFormData((currentData) => ({
+      ...currentData,
+      [name]: value,
+    }));
+
+    setFormError("");
+    setSuccessMessage("");
+  };
+
+  // Open add device form
+  const openAddDeviceForm = () => {
+    setFormData(initialForm);
+    setFormError("");
+    setSuccessMessage("");
+    setShowAddDevice(true);
+  };
+
+  // Close add device form
+  const closeAddDeviceForm = () => {
+    if (savingDevice) return;
+
+    setShowAddDevice(false);
+    setFormData(initialForm);
+    setFormError("");
+    setSuccessMessage("");
+  };
+
+  // Add new device to backend
+  const handleAddDevice = async (event) => {
+    event.preventDefault();
+
+    setFormError("");
+    setSuccessMessage("");
+
+    const devicePayload = {
+      deviceId: formData.deviceId.trim().toUpperCase(),
+      name: formData.name.trim(),
+      type: formData.type.trim(),
+      location: formData.location.trim() || "Not specified",
+    };
+
+    if (
+      !devicePayload.deviceId ||
+      !devicePayload.name ||
+      !devicePayload.type
+    ) {
+      setFormError("Please fill in all required fields.");
+      return;
+    }
+
+    setSavingDevice(true);
+
+    try {
+      const response = await axios.post(
+        `${API_URL}/devices`,
+        devicePayload
+      );
+
+      const createdDevice = response.data.device;
+
+      if (createdDevice) {
+        setDevices((currentDevices) => {
+          const exists = currentDevices.some(
+            (device) => device.deviceId === createdDevice.deviceId
+          );
+
+          if (exists) return currentDevices;
+
+          return [createdDevice, ...currentDevices];
+        });
+      }
+
+      setSuccessMessage("Device added successfully!");
+      setFormData(initialForm);
+
+      window.setTimeout(() => {
+        setShowAddDevice(false);
+        setSuccessMessage("");
+      }, 1200);
+    } catch (err) {
+      const message =
+        err.response?.data?.message ||
+        err.response?.data?.error ||
+        "Unable to add device. Please try again.";
+
+      setFormError(message);
+    } finally {
+      setSavingDevice(false);
+    }
+  };
 
   // Device statistics
   const onlineDevices = devices.filter(
@@ -254,20 +366,174 @@ function App() {
             </p>
           </div>
 
-          <button
-            className="refresh-button"
-            onClick={fetchDashboardData}
-            disabled={loading}
-          >
-            <RefreshCw size={16} className={loading ? "spin" : ""} />
-            Refresh
-          </button>
+          <div className="topbar-actions">
+            <button
+              className="refresh-button"
+              onClick={fetchDashboardData}
+              disabled={loading}
+              type="button"
+            >
+              <RefreshCw size={16} className={loading ? "spin" : ""} />
+              Refresh
+            </button>
+
+            <button
+              className="add-device-button"
+              onClick={openAddDeviceForm}
+              type="button"
+            >
+              <Plus size={17} />
+              Add Device
+            </button>
+          </div>
         </header>
 
         {error && (
           <div className="error-banner">
             <AlertCircle size={18} />
             {error}
+          </div>
+        )}
+
+        {/* Add Device Modal */}
+        {showAddDevice && (
+          <div
+            className="modal-overlay"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) {
+                closeAddDeviceForm();
+              }
+            }}
+          >
+            <div
+              className="device-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="add-device-title"
+            >
+              <div className="modal-header">
+                <div>
+                  <h2 id="add-device-title">Add New Device</h2>
+                  <p>Register a new IoT device in NexusFlow.</p>
+                </div>
+
+                <button
+                  className="modal-close"
+                  onClick={closeAddDeviceForm}
+                  disabled={savingDevice}
+                  aria-label="Close form"
+                  type="button"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              <form onSubmit={handleAddDevice}>
+                <div className="form-group">
+                  <label htmlFor="deviceId">Device ID *</label>
+                  <input
+                    id="deviceId"
+                    name="deviceId"
+                    type="text"
+                    placeholder="Example: NFX-002"
+                    value={formData.deviceId}
+                    onChange={handleInputChange}
+                    required
+                    disabled={savingDevice}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="deviceName">Device Name *</label>
+                  <input
+                    id="deviceName"
+                    name="name"
+                    type="text"
+                    placeholder="Example: Humidity Sensor"
+                    value={formData.name}
+                    onChange={handleInputChange}
+                    required
+                    disabled={savingDevice}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="deviceType">Device Type *</label>
+                  <select
+                    id="deviceType"
+                    name="type"
+                    value={formData.type}
+                    onChange={handleInputChange}
+                    required
+                    disabled={savingDevice}
+                  >
+                    <option value="">Select device type</option>
+                    <option value="Temperature">Temperature</option>
+                    <option value="Humidity">Humidity</option>
+                    <option value="Pressure">Pressure</option>
+                    <option value="Motion">Motion</option>
+                    <option value="Light">Light</option>
+                    <option value="Air Quality">Air Quality</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="deviceLocation">Location</label>
+                  <input
+                    id="deviceLocation"
+                    name="location"
+                    type="text"
+                    placeholder="Example: Lab 2"
+                    value={formData.location}
+                    onChange={handleInputChange}
+                    disabled={savingDevice}
+                  />
+                </div>
+
+                {formError && (
+                  <div className="form-message form-error">
+                    <AlertCircle size={16} />
+                    {formError}
+                  </div>
+                )}
+
+                {successMessage && (
+                  <div className="form-message form-success">
+                    {successMessage}
+                  </div>
+                )}
+
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="cancel-button"
+                    onClick={closeAddDeviceForm}
+                    disabled={savingDevice}
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="submit"
+                    className="submit-device-button"
+                    disabled={savingDevice}
+                  >
+                    {savingDevice ? (
+                      <>
+                        <LoaderCircle size={16} className="spin" />
+                        Saving...
+                      </>
+                    ) : (
+                      <>
+                        <Plus size={16} />
+                        Add Device
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         )}
 
@@ -447,7 +713,9 @@ function App() {
                     <td>{device.location || "Not specified"}</td>
                     <td>
                       <span
-                        className={`status-badge ${device.status === "online" ? "online" : "offline"}`}
+                        className={`status-badge ${
+                          device.status === "online" ? "online" : "offline"
+                        }`}
                       >
                         <span className="status-dot" />
                         {device.status}
