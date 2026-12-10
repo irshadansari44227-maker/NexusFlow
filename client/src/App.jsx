@@ -17,6 +17,8 @@ import {
   Plus,
   X,
   LoaderCircle,
+  Eye,
+  ArrowLeft,
 } from "lucide-react";
 import {
   Chart as ChartJS,
@@ -49,20 +51,32 @@ const initialForm = {
   location: "",
 };
 
+const chartColors = [
+  "#8b5cf6",
+  "#22d3ee",
+  "#fb923c",
+  "#34d399",
+  "#f472b6",
+];
+
 function App() {
   const [devices, setDevices] = useState([]);
   const [telemetry, setTelemetry] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Add device form states
   const [showAddDevice, setShowAddDevice] = useState(false);
   const [formData, setFormData] = useState(initialForm);
   const [savingDevice, setSavingDevice] = useState(false);
   const [formError, setFormError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
 
-  // Fetch dashboard data
+  // Individual device monitoring states
+  const [selectedDevice, setSelectedDevice] = useState(null);
+  const [deviceTelemetry, setDeviceTelemetry] = useState([]);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
+
   const fetchDashboardData = async () => {
     try {
       setError("");
@@ -83,12 +97,11 @@ function App() {
     }
   };
 
-  // Initial dashboard data
   useEffect(() => {
     fetchDashboardData();
   }, []);
 
-  // Real-time Socket.IO connection
+  // Socket.IO real-time connection
   useEffect(() => {
     const socket = io(SOCKET_URL);
 
@@ -96,73 +109,105 @@ function App() {
       console.log("NexusFlow live connection established:", socket.id);
     });
 
-    // Receive new telemetry
     socket.on("new-telemetry", (newReading) => {
-      console.log("New telemetry received:", newReading);
-
-      setTelemetry((currentTelemetry) => {
-        const updatedTelemetry = [
+      setTelemetry((current) => {
+        const updated = [
           newReading,
-          ...currentTelemetry.filter(
-            (item) => item._id !== newReading._id
-          ),
+          ...current.filter((item) => item._id !== newReading._id),
         ];
+        return updated.slice(0, 100);
+      });
 
-        return updatedTelemetry.slice(0, 100);
+      // Update selected device readings in real time
+      setDeviceTelemetry((current) => {
+        if (
+          !selectedDevice ||
+          newReading.deviceId !== selectedDevice.deviceId
+        ) {
+          return current;
+        }
+
+        if (current.some((item) => item._id === newReading._id)) {
+          return current;
+        }
+
+        return [newReading, ...current].slice(0, 100);
       });
     });
 
-    // Receive newly added device
     socket.on("device-added", (newDevice) => {
-      console.log("New device received:", newDevice);
-
-      setDevices((currentDevices) => {
-        const exists = currentDevices.some(
+      setDevices((current) => {
+        const exists = current.some(
           (device) => device.deviceId === newDevice.deviceId
         );
 
-        if (exists) return currentDevices;
-
-        return [newDevice, ...currentDevices];
+        return exists ? current : [newDevice, ...current];
       });
     });
 
-    // Receive device status updates
     socket.on("device-status-updated", (updatedDevice) => {
-      console.log("Device status updated:", updatedDevice);
-
-      setDevices((currentDevices) => {
-        const exists = currentDevices.some(
+      setDevices((current) => {
+        const exists = current.some(
           (device) => device.deviceId === updatedDevice.deviceId
         );
 
-        if (!exists) {
-          return [updatedDevice, ...currentDevices];
-        }
+        if (!exists) return [updatedDevice, ...current];
 
-        return currentDevices.map((device) =>
+        return current.map((device) =>
           device.deviceId === updatedDevice.deviceId
             ? updatedDevice
             : device
         );
       });
+
+      setSelectedDevice((current) =>
+        current?.deviceId === updatedDevice.deviceId
+          ? updatedDevice
+          : current
+      );
     });
 
     socket.on("connect_error", (err) => {
       console.error("Socket connection error:", err.message);
     });
 
-    return () => {
-      socket.disconnect();
-    };
-  }, []);
+    return () => socket.disconnect();
+  }, [selectedDevice]);
 
-  // Handle form input changes
+  // Load individual device telemetry
+  const handleViewDevice = async (device) => {
+    setSelectedDevice(device);
+    setDeviceTelemetry([]);
+    setDetailError("");
+    setDetailLoading(true);
+
+    try {
+      const response = await axios.get(
+        `${API_URL}/telemetry/${encodeURIComponent(device.deviceId)}`
+      );
+
+      setDeviceTelemetry(response.data.telemetry || []);
+    } catch (err) {
+      setDetailError(
+        err.response?.data?.message ||
+          "Unable to load this device's telemetry history."
+      );
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const closeDeviceDetails = () => {
+    setSelectedDevice(null);
+    setDeviceTelemetry([]);
+    setDetailError("");
+  };
+
   const handleInputChange = (event) => {
     const { name, value } = event.target;
 
-    setFormData((currentData) => ({
-      ...currentData,
+    setFormData((current) => ({
+      ...current,
       [name]: value,
     }));
 
@@ -170,7 +215,6 @@ function App() {
     setSuccessMessage("");
   };
 
-  // Open add device form
   const openAddDeviceForm = () => {
     setFormData(initialForm);
     setFormError("");
@@ -178,7 +222,6 @@ function App() {
     setShowAddDevice(true);
   };
 
-  // Close add device form
   const closeAddDeviceForm = () => {
     if (savingDevice) return;
 
@@ -188,7 +231,6 @@ function App() {
     setSuccessMessage("");
   };
 
-  // Add new device to backend
   const handleAddDevice = async (event) => {
     event.preventDefault();
 
@@ -222,14 +264,12 @@ function App() {
       const createdDevice = response.data.device;
 
       if (createdDevice) {
-        setDevices((currentDevices) => {
-          const exists = currentDevices.some(
+        setDevices((current) => {
+          const exists = current.some(
             (device) => device.deviceId === createdDevice.deviceId
           );
 
-          if (exists) return currentDevices;
-
-          return [createdDevice, ...currentDevices];
+          return exists ? current : [createdDevice, ...current];
         });
       }
 
@@ -241,18 +281,16 @@ function App() {
         setSuccessMessage("");
       }, 1200);
     } catch (err) {
-      const message =
+      setFormError(
         err.response?.data?.message ||
-        err.response?.data?.error ||
-        "Unable to add device. Please try again.";
-
-      setFormError(message);
+          err.response?.data?.error ||
+          "Unable to add device. Please try again."
+      );
     } finally {
       setSavingDevice(false);
     }
   };
 
-  // Device statistics
   const onlineDevices = devices.filter(
     (device) => device.status === "online"
   ).length;
@@ -261,20 +299,18 @@ function App() {
     (device) => device.status === "offline"
   ).length;
 
-  // Latest sensor readings
   const latestTemperature = telemetry.find(
-    (item) => item.sensorType.toLowerCase() === "temperature"
+    (item) => item.sensorType?.toLowerCase() === "temperature"
   );
 
   const latestHumidity = telemetry.find(
-    (item) => item.sensorType.toLowerCase() === "humidity"
+    (item) => item.sensorType?.toLowerCase() === "humidity"
   );
 
-  // Temperature chart data
   const temperatureReadings = useMemo(
     () =>
       [...telemetry]
-        .filter((item) => item.sensorType.toLowerCase() === "temperature")
+        .filter((item) => item.sensorType?.toLowerCase() === "temperature")
         .reverse()
         .slice(-10),
     [telemetry]
@@ -301,6 +337,50 @@ function App() {
     ],
   };
 
+  // Individual device chart
+  const sortedDeviceReadings = useMemo(
+    () =>
+      [...deviceTelemetry].sort(
+        (a, b) =>
+          new Date(a.recordedAt).getTime() -
+          new Date(b.recordedAt).getTime()
+      ),
+    [deviceTelemetry]
+  );
+
+  const deviceSensorTypes = [
+    ...new Set(sortedDeviceReadings.map((item) => item.sensorType)),
+  ];
+
+  const deviceChartData = {
+    labels: sortedDeviceReadings.map((item) =>
+      new Date(item.recordedAt).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    ),
+    datasets: deviceSensorTypes.map((sensorType, index) => {
+      const unit =
+        sortedDeviceReadings.find(
+          (item) => item.sensorType === sensorType
+        )?.unit || "";
+
+      return {
+        label: `${sensorType} (${unit})`,
+        data: sortedDeviceReadings.map((item) =>
+          item.sensorType === sensorType ? item.value : null
+        ),
+        borderColor: chartColors[index % chartColors.length],
+        backgroundColor: chartColors[index % chartColors.length] + "22",
+        tension: 0.35,
+        spanGaps: false,
+        pointRadius: 3,
+        pointHoverRadius: 6,
+      };
+    }),
+  };
+
   const chartOptions = {
     responsive: true,
     maintainAspectRatio: false,
@@ -319,10 +399,40 @@ function App() {
     },
   };
 
+  const deviceChartOptions = {
+    ...chartOptions,
+    plugins: {
+      legend: {
+        display: true,
+        labels: { color: "#aab1c5" },
+      },
+    },
+  };
+
+  // Latest reading for every sensor type of selected device
+  const latestDeviceReadings = deviceSensorTypes.map((sensorType) => {
+    const reading = [...deviceTelemetry]
+      .filter((item) => item.sensorType === sensorType)
+      .sort(
+        (a, b) =>
+          new Date(b.recordedAt).getTime() -
+          new Date(a.recordedAt).getTime()
+      )[0];
+
+    return reading;
+  });
+
   const formatTime = (date) => {
     if (!date) return "Never";
+
     return new Date(date).toLocaleString();
   };
+
+  const currentSelectedDevice = selectedDevice
+    ? devices.find(
+        (device) => device.deviceId === selectedDevice.deviceId
+      ) || selectedDevice
+    : null;
 
   return (
     <div className="app-shell">
@@ -359,7 +469,9 @@ function App() {
       <main className="main-content">
         <header className="topbar">
           <div>
-            <p className="breadcrumb">Workspace / Overview</p>
+            <p className="breadcrumb">
+              Workspace / {selectedDevice ? "Device Details" : "Overview"}
+            </p>
             <h1>IoT Dashboard</h1>
             <p className="page-subtitle">
               Monitor your devices and sensor data in real time.
@@ -373,7 +485,10 @@ function App() {
               disabled={loading}
               type="button"
             >
-              <RefreshCw size={16} className={loading ? "spin" : ""} />
+              <RefreshCw
+                size={16}
+                className={loading ? "spin" : ""}
+              />
               Refresh
             </button>
 
@@ -435,7 +550,7 @@ function App() {
                     id="deviceId"
                     name="deviceId"
                     type="text"
-                    placeholder="Example: NFX-002"
+                    placeholder="Example: NFX-003"
                     value={formData.deviceId}
                     onChange={handleInputChange}
                     required
@@ -537,6 +652,7 @@ function App() {
           </div>
         )}
 
+        {/* Dashboard Overview */}
         <section className="stats-grid">
           <div className="stat-card">
             <div className="stat-top">
@@ -613,6 +729,7 @@ function App() {
           </div>
         </section>
 
+        {/* Main Dashboard Charts */}
         <section className="content-grid">
           <div className="panel chart-panel">
             <div className="panel-header">
@@ -650,7 +767,7 @@ function App() {
               {telemetry.slice(0, 5).map((item, index) => (
                 <div className="activity-item" key={item._id || index}>
                   <div className="activity-icon">
-                    {item.sensorType.toLowerCase() === "temperature" ? (
+                    {item.sensorType?.toLowerCase() === "temperature" ? (
                       <Thermometer size={16} />
                     ) : (
                       <Droplets size={16} />
@@ -675,6 +792,7 @@ function App() {
           </div>
         </section>
 
+        {/* Registered Devices */}
         <section className="panel devices-panel">
           <div className="panel-header">
             <div>
@@ -693,8 +811,10 @@ function App() {
                   <th>LOCATION</th>
                   <th>STATUS</th>
                   <th>LAST SEEN</th>
+                  <th>ACTION</th>
                 </tr>
               </thead>
+
               <tbody>
                 {devices.map((device) => (
                   <tr key={device._id || device.deviceId}>
@@ -709,8 +829,10 @@ function App() {
                         </div>
                       </div>
                     </td>
+
                     <td>{device.type}</td>
                     <td>{device.location || "Not specified"}</td>
+
                     <td>
                       <span
                         className={`status-badge ${
@@ -721,9 +843,21 @@ function App() {
                         {device.status}
                       </span>
                     </td>
+
                     <td className="last-seen">
                       <Clock size={14} />
                       {formatTime(device.lastSeen)}
+                    </td>
+
+                    <td>
+                      <button
+                        type="button"
+                        className="view-device-button"
+                        onClick={() => handleViewDevice(device)}
+                      >
+                        <Eye size={14} />
+                        View Details
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -737,6 +871,183 @@ function App() {
             )}
           </div>
         </section>
+
+        {/* Individual Device Monitoring */}
+        {selectedDevice && (
+          <section className="device-details-section">
+            <div className="device-details-heading">
+              <div>
+                <p className="breadcrumb">Device Monitoring / Details</p>
+                <h2>{currentSelectedDevice.name}</h2>
+                <p>
+                  {currentSelectedDevice.deviceId} ·{" "}
+                  {currentSelectedDevice.location || "Not specified"}
+                </p>
+              </div>
+
+              <button
+                className="back-button"
+                type="button"
+                onClick={closeDeviceDetails}
+              >
+                <ArrowLeft size={16} />
+                Back to Dashboard
+              </button>
+            </div>
+
+            <div className="device-summary-grid">
+              <div className="device-summary-card">
+                <span>Device Status</span>
+                <strong
+                  className={
+                    currentSelectedDevice.status === "online"
+                      ? "summary-online"
+                      : "summary-offline"
+                  }
+                >
+                  {currentSelectedDevice.status}
+                </strong>
+              </div>
+
+              <div className="device-summary-card">
+                <span>Device Type</span>
+                <strong>{currentSelectedDevice.type}</strong>
+              </div>
+
+              <div className="device-summary-card">
+                <span>Total Readings Loaded</span>
+                <strong>{deviceTelemetry.length}</strong>
+              </div>
+
+              <div className="device-summary-card">
+                <span>Last Seen</span>
+                <strong className="summary-time">
+                  {formatTime(currentSelectedDevice.lastSeen)}
+                </strong>
+              </div>
+            </div>
+
+            {detailError && (
+              <div className="error-banner">
+                <AlertCircle size={18} />
+                {detailError}
+              </div>
+            )}
+
+            {detailLoading ? (
+              <div className="panel detail-loading">
+                <LoaderCircle size={25} className="spin" />
+                <p>Loading device telemetry...</p>
+              </div>
+            ) : (
+              <>
+                <div className="device-reading-grid">
+                  {latestDeviceReadings.map((reading, index) => (
+                    <div
+                      className="device-reading-card"
+                      key={reading.sensorType}
+                    >
+                      <div className="sensor-heading">
+                        <div className="stat-icon purple">
+                          <Activity size={19} />
+                        </div>
+                        <span>{reading.sensorType}</span>
+                      </div>
+
+                      <div className="sensor-value">
+                        {reading.value}
+                        <small>{reading.unit}</small>
+                      </div>
+
+                      <p>Latest device reading</p>
+                    </div>
+                  ))}
+
+                  {deviceTelemetry.length === 0 && !detailError && (
+                    <div className="panel no-device-data">
+                      <Activity size={25} />
+                      <p>No readings found for this device yet.</p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="panel individual-chart-panel">
+                  <div className="panel-header">
+                    <div>
+                      <h3>Device Sensor Analytics</h3>
+                      <p>
+                        Live telemetry history for{" "}
+                        {currentSelectedDevice.deviceId}
+                      </p>
+                    </div>
+
+                    <span className="live-tag">
+                      <span className="pulse-dot" />
+                      LIVE DATA
+                    </span>
+                  </div>
+
+                  <div className="chart-container individual-chart">
+                    {sortedDeviceReadings.length > 0 ? (
+                      <Line
+                        data={deviceChartData}
+                        options={deviceChartOptions}
+                      />
+                    ) : (
+                      <div className="empty-chart">
+                        <Activity size={28} />
+                        <p>No sensor readings available for this device.</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="panel device-history-panel">
+                  <div className="panel-header">
+                    <div>
+                      <h3>Device Telemetry History</h3>
+                      <p>Latest 10 readings for this device</p>
+                    </div>
+                    <span className="device-count">
+                      {deviceTelemetry.length} records
+                    </span>
+                  </div>
+
+                  <div className="table-wrapper">
+                    <table className="device-table">
+                      <thead>
+                        <tr>
+                          <th>SENSOR</th>
+                          <th>VALUE</th>
+                          <th>UNIT</th>
+                          <th>RECORDED AT</th>
+                        </tr>
+                      </thead>
+
+                      <tbody>
+                        {[...deviceTelemetry]
+                          .sort(
+                            (a, b) =>
+                              new Date(b.recordedAt).getTime() -
+                              new Date(a.recordedAt).getTime()
+                          )
+                          .slice(0, 10)
+                          .map((reading, index) => (
+                            <tr key={reading._id || index}>
+                              <td>{reading.sensorType}</td>
+                              <td>{reading.value}</td>
+                              <td>{reading.unit}</td>
+                              <td>{formatTime(reading.recordedAt)}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+        )}
 
         <footer className="dashboard-footer">
           NexusFlow IoT Monitoring Platform
