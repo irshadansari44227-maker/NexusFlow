@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { io } from "socket.io-client";
@@ -19,6 +18,9 @@ import {
   LoaderCircle,
   Eye,
   ArrowLeft,
+  Bell,
+  AlertTriangle,
+  CheckCircle2,
 } from "lucide-react";
 import {
   Chart as ChartJS,
@@ -59,6 +61,84 @@ const chartColors = [
   "#f472b6",
 ];
 
+const ALERT_THRESHOLDS = {
+  temperature: 30,
+  humidity: 70,
+};
+
+function applyReadingToAlerts(currentAlerts, reading) {
+  const sensorType = reading.sensorType?.toLowerCase();
+  const threshold = ALERT_THRESHOLDS[sensorType];
+
+  if (threshold === undefined || !reading.deviceId) return currentAlerts;
+
+  const alertKey = `${reading.deviceId}::${sensorType}`;
+  const isAboveLimit = Number(reading.value) > threshold;
+
+  const activeAlertIndex = currentAlerts.findIndex(
+    (alert) => alert.alertKey === alertKey && alert.status === "active"
+  );
+
+  if (isAboveLimit) {
+    if (activeAlertIndex !== -1) {
+      return currentAlerts.map((alert, index) =>
+        index === activeAlertIndex
+          ? {
+              ...alert,
+              value: reading.value,
+              unit: reading.unit,
+              updatedAt:
+                reading.recordedAt || new Date().toISOString(),
+            }
+          : alert
+      );
+    }
+
+    return [
+      {
+        id: reading._id || `${alertKey}-${Date.now()}`,
+        alertKey,
+        deviceId: reading.deviceId,
+        sensorType: reading.sensorType,
+        value: reading.value,
+        unit: reading.unit,
+        threshold,
+        status: "active",
+        createdAt: reading.recordedAt || new Date().toISOString(),
+        resolvedAt: null,
+      },
+      ...currentAlerts,
+    ].slice(0, 100);
+  }
+
+  if (activeAlertIndex !== -1) {
+    return currentAlerts.map((alert, index) =>
+      index === activeAlertIndex
+        ? {
+            ...alert,
+            status: "resolved",
+            resolvedAt: reading.recordedAt || new Date().toISOString(),
+          }
+        : alert
+    );
+  }
+
+  return currentAlerts;
+}
+
+function buildAlertsFromReadings(readings) {
+  return [...readings]
+    .sort(
+      (a, b) =>
+        new Date(a.recordedAt).getTime() -
+        new Date(b.recordedAt).getTime()
+    )
+    .reduce(
+      (alerts, reading) => applyReadingToAlerts(alerts, reading),
+      []
+    );
+}
+
 function App() {
   const [devices, setDevices] = useState([]);
   const [telemetry, setTelemetry] = useState([]);
@@ -77,6 +157,26 @@ function App() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
 
+  // Smart sensor alert states
+  const [alerts, setAlerts] = useState(() => {
+    try {
+      return JSON.parse(
+        window.localStorage.getItem("nexusflow-alerts") || "[]"
+      );
+    } catch {
+      return [];
+    }
+  });
+
+  const [alertFilter, setAlertFilter] = useState("all");
+
+  useEffect(() => {
+    window.localStorage.setItem(
+      "nexusflow-alerts",
+      JSON.stringify(alerts)
+    );
+  }, [alerts]);
+
   const fetchDashboardData = async () => {
     try {
       setError("");
@@ -87,7 +187,17 @@ function App() {
       ]);
 
       setDevices(deviceResponse.data.devices || []);
-      setTelemetry(telemetryResponse.data.telemetry || []);
+
+      const fetchedReadings =
+        telemetryResponse.data.telemetry || [];
+
+      setTelemetry(fetchedReadings);
+
+      setAlerts((current) =>
+        current.length > 0
+          ? current
+          : buildAlertsFromReadings(fetchedReadings)
+      );
     } catch (err) {
       setError(
         "Unable to connect to the server. Make sure the NexusFlow backend is running."
@@ -106,19 +216,28 @@ function App() {
     const socket = io(SOCKET_URL);
 
     socket.on("connect", () => {
-      console.log("NexusFlow live connection established:", socket.id);
+      console.log(
+        "NexusFlow live connection established:",
+        socket.id
+      );
     });
 
     socket.on("new-telemetry", (newReading) => {
+      setAlerts((current) =>
+        applyReadingToAlerts(current, newReading)
+      );
+
       setTelemetry((current) => {
         const updated = [
           newReading,
-          ...current.filter((item) => item._id !== newReading._id),
+          ...current.filter(
+            (item) => item._id !== newReading._id
+          ),
         ];
+
         return updated.slice(0, 100);
       });
 
-      // Update selected device readings in real time
       setDeviceTelemetry((current) => {
         if (
           !selectedDevice ||
@@ -127,7 +246,9 @@ function App() {
           return current;
         }
 
-        if (current.some((item) => item._id === newReading._id)) {
+        if (
+          current.some((item) => item._id === newReading._id)
+        ) {
           return current;
         }
 
@@ -183,7 +304,9 @@ function App() {
 
     try {
       const response = await axios.get(
-        `${API_URL}/telemetry/${encodeURIComponent(device.deviceId)}`
+        `${API_URL}/telemetry/${encodeURIComponent(
+          device.deviceId
+        )}`
       );
 
       setDeviceTelemetry(response.data.telemetry || []);
@@ -266,10 +389,13 @@ function App() {
       if (createdDevice) {
         setDevices((current) => {
           const exists = current.some(
-            (device) => device.deviceId === createdDevice.deviceId
+            (device) =>
+              device.deviceId === createdDevice.deviceId
           );
 
-          return exists ? current : [createdDevice, ...current];
+          return exists
+            ? current
+            : [createdDevice, ...current];
         });
       }
 
@@ -300,7 +426,8 @@ function App() {
   ).length;
 
   const latestTemperature = telemetry.find(
-    (item) => item.sensorType?.toLowerCase() === "temperature"
+    (item) =>
+      item.sensorType?.toLowerCase() === "temperature"
   );
 
   const latestHumidity = telemetry.find(
@@ -310,7 +437,10 @@ function App() {
   const temperatureReadings = useMemo(
     () =>
       [...telemetry]
-        .filter((item) => item.sensorType?.toLowerCase() === "temperature")
+        .filter(
+          (item) =>
+            item.sensorType?.toLowerCase() === "temperature"
+        )
         .reverse()
         .slice(-10),
     [telemetry]
@@ -349,7 +479,9 @@ function App() {
   );
 
   const deviceSensorTypes = [
-    ...new Set(sortedDeviceReadings.map((item) => item.sensorType)),
+    ...new Set(
+      sortedDeviceReadings.map((item) => item.sensorType)
+    ),
   ];
 
   const deviceChartData = {
@@ -369,10 +501,14 @@ function App() {
       return {
         label: `${sensorType} (${unit})`,
         data: sortedDeviceReadings.map((item) =>
-          item.sensorType === sensorType ? item.value : null
+          item.sensorType === sensorType
+            ? item.value
+            : null
         ),
-        borderColor: chartColors[index % chartColors.length],
-        backgroundColor: chartColors[index % chartColors.length] + "22",
+        borderColor:
+          chartColors[index % chartColors.length],
+        backgroundColor:
+          chartColors[index % chartColors.length] + "22",
         tension: 0.35,
         spanGaps: false,
         pointRadius: 3,
@@ -393,7 +529,9 @@ function App() {
         ticks: { color: "#8b91a7" },
       },
       y: {
-        grid: { color: "rgba(148, 163, 184, 0.1)" },
+        grid: {
+          color: "rgba(148, 163, 184, 0.1)",
+        },
         ticks: { color: "#8b91a7" },
       },
     },
@@ -410,17 +548,35 @@ function App() {
   };
 
   // Latest reading for every sensor type of selected device
-  const latestDeviceReadings = deviceSensorTypes.map((sensorType) => {
-    const reading = [...deviceTelemetry]
-      .filter((item) => item.sensorType === sensorType)
-      .sort(
-        (a, b) =>
-          new Date(b.recordedAt).getTime() -
-          new Date(a.recordedAt).getTime()
-      )[0];
+  const latestDeviceReadings = deviceSensorTypes.map(
+    (sensorType) => {
+      const reading = [...deviceTelemetry]
+        .filter(
+          (item) => item.sensorType === sensorType
+        )
+        .sort(
+          (a, b) =>
+            new Date(b.recordedAt).getTime() -
+            new Date(a.recordedAt).getTime()
+        )[0];
 
-    return reading;
-  });
+      return reading;
+    }
+  );
+
+  const activeAlertCount = alerts.filter(
+    (alert) => alert.status === "active"
+  ).length;
+
+  const resolvedAlertCount = alerts.filter(
+    (alert) => alert.status === "resolved"
+  ).length;
+
+  const visibleAlerts = alerts.filter((alert) =>
+    alertFilter === "all"
+      ? true
+      : alert.status === alertFilter
+  );
 
   const formatTime = (date) => {
     if (!date) return "Never";
@@ -430,7 +586,8 @@ function App() {
 
   const currentSelectedDevice = selectedDevice
     ? devices.find(
-        (device) => device.deviceId === selectedDevice.deviceId
+        (device) =>
+          device.deviceId === selectedDevice.deviceId
       ) || selectedDevice
     : null;
 
@@ -441,6 +598,7 @@ function App() {
           <div className="brand-icon">
             <Radio size={23} />
           </div>
+
           <div>
             <h2>NexusFlow</h2>
             <span>IoT Intelligence</span>
@@ -457,11 +615,13 @@ function App() {
         <div className="sidebar-bottom">
           <div className="connection-indicator">
             <span className="pulse-dot" />
+
             <div>
               <strong>System Status</strong>
               <p>Monitoring active</p>
             </div>
           </div>
+
           <p className="sidebar-footer">NexusFlow v1.0</p>
         </div>
       </aside>
@@ -470,9 +630,12 @@ function App() {
         <header className="topbar">
           <div>
             <p className="breadcrumb">
-              Workspace / {selectedDevice ? "Device Details" : "Overview"}
+              Workspace /{" "}
+              {selectedDevice ? "Device Details" : "Overview"}
             </p>
+
             <h1>IoT Dashboard</h1>
+
             <p className="page-subtitle">
               Monitor your devices and sensor data in real time.
             </p>
@@ -528,8 +691,12 @@ function App() {
             >
               <div className="modal-header">
                 <div>
-                  <h2 id="add-device-title">Add New Device</h2>
-                  <p>Register a new IoT device in NexusFlow.</p>
+                  <h2 id="add-device-title">
+                    Add New Device
+                  </h2>
+                  <p>
+                    Register a new IoT device in NexusFlow.
+                  </p>
                 </div>
 
                 <button
@@ -545,7 +712,10 @@ function App() {
 
               <form onSubmit={handleAddDevice}>
                 <div className="form-group">
-                  <label htmlFor="deviceId">Device ID *</label>
+                  <label htmlFor="deviceId">
+                    Device ID *
+                  </label>
+
                   <input
                     id="deviceId"
                     name="deviceId"
@@ -559,7 +729,10 @@ function App() {
                 </div>
 
                 <div className="form-group">
-                  <label htmlFor="deviceName">Device Name *</label>
+                  <label htmlFor="deviceName">
+                    Device Name *
+                  </label>
+
                   <input
                     id="deviceName"
                     name="name"
@@ -573,7 +746,10 @@ function App() {
                 </div>
 
                 <div className="form-group">
-                  <label htmlFor="deviceType">Device Type *</label>
+                  <label htmlFor="deviceType">
+                    Device Type *
+                  </label>
+
                   <select
                     id="deviceType"
                     name="type"
@@ -582,19 +758,32 @@ function App() {
                     required
                     disabled={savingDevice}
                   >
-                    <option value="">Select device type</option>
-                    <option value="Temperature">Temperature</option>
-                    <option value="Humidity">Humidity</option>
-                    <option value="Pressure">Pressure</option>
+                    <option value="">
+                      Select device type
+                    </option>
+                    <option value="Temperature">
+                      Temperature
+                    </option>
+                    <option value="Humidity">
+                      Humidity
+                    </option>
+                    <option value="Pressure">
+                      Pressure
+                    </option>
                     <option value="Motion">Motion</option>
                     <option value="Light">Light</option>
-                    <option value="Air Quality">Air Quality</option>
+                    <option value="Air Quality">
+                      Air Quality
+                    </option>
                     <option value="Other">Other</option>
                   </select>
                 </div>
 
                 <div className="form-group">
-                  <label htmlFor="deviceLocation">Location</label>
+                  <label htmlFor="deviceLocation">
+                    Location
+                  </label>
+
                   <input
                     id="deviceLocation"
                     name="location"
@@ -636,7 +825,10 @@ function App() {
                   >
                     {savingDevice ? (
                       <>
-                        <LoaderCircle size={16} className="spin" />
+                        <LoaderCircle
+                          size={16}
+                          className="spin"
+                        />
                         Saving...
                       </>
                     ) : (
@@ -661,6 +853,7 @@ function App() {
                 <Cpu size={20} />
               </div>
             </div>
+
             <h2>{loading ? "—" : devices.length}</h2>
             <p className="stat-caption">Registered devices</p>
           </div>
@@ -672,8 +865,11 @@ function App() {
                 <Wifi size={20} />
               </div>
             </div>
+
             <h2>{loading ? "—" : onlineDevices}</h2>
-            <p className="stat-caption green-text">Active connections</p>
+            <p className="stat-caption green-text">
+              Active connections
+            </p>
           </div>
 
           <div className="stat-card">
@@ -683,8 +879,11 @@ function App() {
                 <WifiOff size={20} />
               </div>
             </div>
+
             <h2>{loading ? "—" : offlineDevices}</h2>
-            <p className="stat-caption">Disconnected devices</p>
+            <p className="stat-caption">
+              Disconnected devices
+            </p>
           </div>
 
           <div className="stat-card">
@@ -694,8 +893,11 @@ function App() {
                 <Activity size={20} />
               </div>
             </div>
+
             <h2>{loading ? "—" : telemetry.length}</h2>
-            <p className="stat-caption">Stored telemetry records</p>
+            <p className="stat-caption">
+              Stored telemetry records
+            </p>
           </div>
         </section>
 
@@ -707,10 +909,16 @@ function App() {
               </div>
               <span>Temperature</span>
             </div>
+
             <div className="sensor-value">
-              {latestTemperature ? latestTemperature.value : "--"}
-              <small>{latestTemperature?.unit || "°C"}</small>
+              {latestTemperature
+                ? latestTemperature.value
+                : "--"}
+              <small>
+                {latestTemperature?.unit || "°C"}
+              </small>
             </div>
+
             <p>Latest recorded reading</p>
           </div>
 
@@ -721,12 +929,164 @@ function App() {
               </div>
               <span>Humidity</span>
             </div>
+
             <div className="sensor-value">
-              {latestHumidity ? latestHumidity.value : "--"}
-              <small>{latestHumidity?.unit || "%"}</small>
+              {latestHumidity
+                ? latestHumidity.value
+                : "--"}
+              <small>
+                {latestHumidity?.unit || "%"}
+              </small>
             </div>
+
             <p>Latest recorded reading</p>
           </div>
+        </section>
+
+        {/* Smart Sensor Alerts */}
+        <section className="panel alerts-panel">
+          <div className="panel-header alerts-panel-header">
+            <div>
+              <div className="alerts-title">
+                <span className="alerts-title-icon">
+                  <Bell size={17} />
+                </span>
+                <h3>Smart Sensor Alerts</h3>
+              </div>
+
+              <p>
+                Automatic warnings when sensor readings cross
+                safe limits.
+              </p>
+            </div>
+
+            <div className="alert-counts">
+              <span className="alert-active-count">
+                {activeAlertCount} Active
+              </span>
+
+              <span className="alert-resolved-count">
+                {resolvedAlertCount} Resolved
+              </span>
+            </div>
+          </div>
+
+          <div className="alert-thresholds">
+            <span>
+              Temperature limit: <strong>30°C</strong>
+            </span>
+
+            <span>
+              Humidity limit: <strong>70%</strong>
+            </span>
+          </div>
+
+          <div
+            className="alert-filters"
+            role="group"
+            aria-label="Filter alerts"
+          >
+            {[
+              {
+                value: "all",
+                label: `All (${alerts.length})`,
+              },
+              {
+                value: "active",
+                label: `Active (${activeAlertCount})`,
+              },
+              {
+                value: "resolved",
+                label: `Resolved (${resolvedAlertCount})`,
+              },
+            ].map((filter) => (
+              <button
+                key={filter.value}
+                type="button"
+                className={`alert-filter-button ${
+                  alertFilter === filter.value
+                    ? "selected"
+                    : ""
+                }`}
+                onClick={() =>
+                  setAlertFilter(filter.value)
+                }
+              >
+                {filter.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="alerts-list">
+            {visibleAlerts.slice(0, 8).map((alert) => (
+              <article
+                className={`alert-item ${alert.status}`}
+                key={alert.id}
+              >
+                <div
+                  className={`alert-item-icon ${alert.status}`}
+                >
+                  {alert.status === "active" ? (
+                    <AlertTriangle size={17} />
+                  ) : (
+                    <CheckCircle2 size={17} />
+                  )}
+                </div>
+
+                <div className="alert-item-content">
+                  <strong>
+                    {alert.sensorType}{" "}
+                    {alert.status === "active"
+                      ? "Limit Exceeded"
+                      : "Alert Resolved"}
+                  </strong>
+
+                  <span>
+                    Device {alert.deviceId} · Reading{" "}
+                    {alert.value} {alert.unit} · Limit{" "}
+                    {alert.threshold}
+                    {alert.unit}
+                  </span>
+
+                  <small>
+                    {alert.status === "active"
+                      ? `Detected: ${formatTime(
+                          alert.createdAt
+                        )}`
+                      : `Resolved: ${formatTime(
+                          alert.resolvedAt
+                        )}`}
+                  </small>
+                </div>
+
+                <span
+                  className={`alert-status ${alert.status}`}
+                >
+                  {alert.status}
+                </span>
+              </article>
+            ))}
+
+            {visibleAlerts.length === 0 && (
+              <div className="empty-alerts">
+                <CheckCircle2 size={24} />
+
+                <p>
+                  {alertFilter === "active"
+                    ? "No active alerts. All monitored readings are within limits."
+                    : alertFilter === "resolved"
+                    ? "No resolved alerts yet."
+                    : "No alerts yet. Sensor readings are being monitored."}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {visibleAlerts.length > 8 && (
+            <p className="alerts-more-note">
+              Showing the latest 8 alerts.
+            </p>
+          )}
         </section>
 
         {/* Main Dashboard Charts */}
@@ -737,6 +1097,7 @@ function App() {
                 <h3>Temperature Analytics</h3>
                 <p>Recent sensor readings</p>
               </div>
+
               <span className="live-tag">
                 <span className="pulse-dot" />
                 LIVE DATA
@@ -745,11 +1106,16 @@ function App() {
 
             <div className="chart-container">
               {temperatureReadings.length > 0 ? (
-                <Line data={chartData} options={chartOptions} />
+                <Line
+                  data={chartData}
+                  options={chartOptions}
+                />
               ) : (
                 <div className="empty-chart">
                   <Activity size={28} />
-                  <p>No temperature readings available yet.</p>
+                  <p>
+                    No temperature readings available yet.
+                  </p>
                 </div>
               )}
             </div>
@@ -765,18 +1131,24 @@ function App() {
 
             <div className="activity-list">
               {telemetry.slice(0, 5).map((item, index) => (
-                <div className="activity-item" key={item._id || index}>
+                <div
+                  className="activity-item"
+                  key={item._id || index}
+                >
                   <div className="activity-icon">
-                    {item.sensorType?.toLowerCase() === "temperature" ? (
+                    {item.sensorType?.toLowerCase() ===
+                    "temperature" ? (
                       <Thermometer size={16} />
                     ) : (
                       <Droplets size={16} />
                     )}
                   </div>
+
                   <div className="activity-info">
                     <strong>{item.sensorType}</strong>
                     <span>{item.deviceId}</span>
                   </div>
+
                   <div className="activity-value">
                     {item.value} {item.unit}
                   </div>
@@ -799,7 +1171,10 @@ function App() {
               <h3>Registered Devices</h3>
               <p>Device inventory and connection status</p>
             </div>
-            <span className="device-count">{devices.length} devices</span>
+
+            <span className="device-count">
+              {devices.length} devices
+            </span>
           </div>
 
           <div className="table-wrapper">
@@ -823,6 +1198,7 @@ function App() {
                         <div className="device-avatar">
                           <Cpu size={17} />
                         </div>
+
                         <div>
                           <strong>{device.name}</strong>
                           <span>{device.deviceId}</span>
@@ -831,12 +1207,17 @@ function App() {
                     </td>
 
                     <td>{device.type}</td>
-                    <td>{device.location || "Not specified"}</td>
+
+                    <td>
+                      {device.location || "Not specified"}
+                    </td>
 
                     <td>
                       <span
                         className={`status-badge ${
-                          device.status === "online" ? "online" : "offline"
+                          device.status === "online"
+                            ? "online"
+                            : "offline"
                         }`}
                       >
                         <span className="status-dot" />
@@ -853,7 +1234,9 @@ function App() {
                       <button
                         type="button"
                         className="view-device-button"
-                        onClick={() => handleViewDevice(device)}
+                        onClick={() =>
+                          handleViewDevice(device)
+                        }
                       >
                         <Eye size={14} />
                         View Details
@@ -877,11 +1260,16 @@ function App() {
           <section className="device-details-section">
             <div className="device-details-heading">
               <div>
-                <p className="breadcrumb">Device Monitoring / Details</p>
+                <p className="breadcrumb">
+                  Device Monitoring / Details
+                </p>
+
                 <h2>{currentSelectedDevice.name}</h2>
+
                 <p>
                   {currentSelectedDevice.deviceId} ·{" "}
-                  {currentSelectedDevice.location || "Not specified"}
+                  {currentSelectedDevice.location ||
+                    "Not specified"}
                 </p>
               </div>
 
@@ -898,6 +1286,7 @@ function App() {
             <div className="device-summary-grid">
               <div className="device-summary-card">
                 <span>Device Status</span>
+
                 <strong
                   className={
                     currentSelectedDevice.status === "online"
@@ -921,6 +1310,7 @@ function App() {
 
               <div className="device-summary-card">
                 <span>Last Seen</span>
+
                 <strong className="summary-time">
                   {formatTime(currentSelectedDevice.lastSeen)}
                 </strong>
@@ -936,13 +1326,16 @@ function App() {
 
             {detailLoading ? (
               <div className="panel detail-loading">
-                <LoaderCircle size={25} className="spin" />
+                <LoaderCircle
+                  size={25}
+                  className="spin"
+                />
                 <p>Loading device telemetry...</p>
               </div>
             ) : (
               <>
                 <div className="device-reading-grid">
-                  {latestDeviceReadings.map((reading, index) => (
+                  {latestDeviceReadings.map((reading) => (
                     <div
                       className="device-reading-card"
                       key={reading.sensorType}
@@ -951,6 +1344,7 @@ function App() {
                         <div className="stat-icon purple">
                           <Activity size={19} />
                         </div>
+
                         <span>{reading.sensorType}</span>
                       </div>
 
@@ -963,12 +1357,15 @@ function App() {
                     </div>
                   ))}
 
-                  {deviceTelemetry.length === 0 && !detailError && (
-                    <div className="panel no-device-data">
-                      <Activity size={25} />
-                      <p>No readings found for this device yet.</p>
-                    </div>
-                  )}
+                  {deviceTelemetry.length === 0 &&
+                    !detailError && (
+                      <div className="panel no-device-data">
+                        <Activity size={25} />
+                        <p>
+                          No readings found for this device yet.
+                        </p>
+                      </div>
+                    )}
                 </div>
 
                 <div className="panel individual-chart-panel">
@@ -996,7 +1393,10 @@ function App() {
                     ) : (
                       <div className="empty-chart">
                         <Activity size={28} />
-                        <p>No sensor readings available for this device.</p>
+                        <p>
+                          No sensor readings available for this
+                          device.
+                        </p>
                       </div>
                     )}
                   </div>
@@ -1006,8 +1406,11 @@ function App() {
                   <div className="panel-header">
                     <div>
                       <h3>Device Telemetry History</h3>
-                      <p>Latest 10 readings for this device</p>
+                      <p>
+                        Latest 10 readings for this device
+                      </p>
                     </div>
+
                     <span className="device-count">
                       {deviceTelemetry.length} records
                     </span>
@@ -1028,16 +1431,26 @@ function App() {
                         {[...deviceTelemetry]
                           .sort(
                             (a, b) =>
-                              new Date(b.recordedAt).getTime() -
-                              new Date(a.recordedAt).getTime()
+                              new Date(
+                                b.recordedAt
+                              ).getTime() -
+                              new Date(
+                                a.recordedAt
+                              ).getTime()
                           )
                           .slice(0, 10)
                           .map((reading, index) => (
-                            <tr key={reading._id || index}>
+                            <tr
+                              key={reading._id || index}
+                            >
                               <td>{reading.sensorType}</td>
                               <td>{reading.value}</td>
                               <td>{reading.unit}</td>
-                              <td>{formatTime(reading.recordedAt)}</td>
+                              <td>
+                                {formatTime(
+                                  reading.recordedAt
+                                )}
+                              </td>
                             </tr>
                           ))}
                       </tbody>
