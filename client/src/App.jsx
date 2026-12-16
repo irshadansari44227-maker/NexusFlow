@@ -21,6 +21,10 @@ import {
   Bell,
   AlertTriangle,
   CheckCircle2,
+  Download,
+  BarChart3,
+  CalendarDays,
+  Filter,
 } from "lucide-react";
 import {
   Chart as ChartJS,
@@ -170,6 +174,14 @@ function App() {
 
   const [alertFilter, setAlertFilter] = useState("all");
 
+  // Advanced Analytics & Reports
+  const [analyticsRange, setAnalyticsRange] = useState("7");
+  const [analyticsSensor, setAnalyticsSensor] = useState("All");
+  const [analyticsDevice, setAnalyticsDevice] = useState("All");
+  const [analyticsData, setAnalyticsData] = useState(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState("");
+
   useEffect(() => {
     window.localStorage.setItem(
       "nexusflow-alerts",
@@ -178,35 +190,53 @@ function App() {
   }, [alerts]);
 
   const fetchDashboardData = async () => {
-    try {
-      setError("");
+  try {
+    setError("");
 
-      const [deviceResponse, telemetryResponse] = await Promise.all([
-        axios.get(`${API_URL}/devices`),
-        axios.get(`${API_URL}/telemetry`),
-      ]);
+    const [deviceResponse, telemetryResponse] = await Promise.all([
+      axios.get(`${API_URL}/devices`),
+      axios.get(`${API_URL}/telemetry`),
+    ]);
 
-      setDevices(deviceResponse.data.devices || []);
+    // Devices response
+    const deviceData = deviceResponse.data;
 
-      const fetchedReadings =
-        telemetryResponse.data.telemetry || [];
+    const fetchedDevices = Array.isArray(deviceData)
+      ? deviceData
+      : deviceData.devices || deviceData.data || [];
 
-      setTelemetry(fetchedReadings);
+    setDevices(fetchedDevices);
 
-      setAlerts((current) =>
-        current.length > 0
-          ? current
-          : buildAlertsFromReadings(fetchedReadings)
-      );
-    } catch (err) {
-      setError(
-        "Unable to connect to the server. Make sure the NexusFlow backend is running."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+    // Telemetry response - support different API response formats
+    const telemetryData = telemetryResponse.data;
 
+    const fetchedReadings = Array.isArray(telemetryData)
+      ? telemetryData
+      : telemetryData.telemetry ||
+        telemetryData.readings ||
+        telemetryData.data ||
+        [];
+
+    setTelemetry(fetchedReadings);
+
+    // Build alerts from existing readings
+    setAlerts((current) =>
+      current.length > 0
+        ? current
+        : buildAlertsFromReadings(fetchedReadings)
+    );
+
+  } catch (err) {
+    console.error("Dashboard API Error:", err.response?.data || err);
+
+    setError(
+      err.response?.data?.message ||
+      "Unable to connect to the server. Make sure the NexusFlow backend is running."
+    );
+  } finally {
+    setLoading(false);
+  }
+};
   useEffect(() => {
     fetchDashboardData();
   }, []);
@@ -415,6 +445,194 @@ function App() {
     } finally {
       setSavingDevice(false);
     }
+  };
+
+
+  
+  // Advanced Analytics API
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadAnalytics = async () => {
+      setAnalyticsLoading(true);
+      setAnalyticsError("");
+
+      try {
+        // "All" filters backend ko send nahi karne hain.
+        const params = {
+          limit: 5000,
+        };
+
+        if (analyticsSensor !== "All") {
+          params.sensorType = analyticsSensor;
+        }
+
+        if (analyticsDevice !== "All") {
+          params.deviceId = analyticsDevice;
+        }
+
+        if (analyticsRange !== "all") {
+          const end = new Date();
+          const start = new Date();
+
+          start.setDate(
+            start.getDate() - Number(analyticsRange)
+          );
+
+          params.from = start.toISOString().slice(0, 10);
+          params.to = end.toISOString().slice(0, 10);
+        }
+
+        const response = await axios.get(
+          `${API_URL}/telemetry/analytics`,
+          { params }
+        );
+
+        if (!cancelled) {
+          setAnalyticsData(response.data);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setAnalyticsError(
+            err.response?.data?.message ||
+              "Unable to load analytics. Check the backend server."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setAnalyticsLoading(false);
+        }
+      }
+    };
+
+    loadAnalytics();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [analyticsRange, analyticsSensor, analyticsDevice]);
+
+  // Export analytics data to CSV
+  const exportAnalyticsCSV = () => {
+    const readings = analyticsData?.readings || [];
+
+    if (!readings.length) return;
+
+    const headers = [
+      "Device ID",
+      "Sensor Type",
+      "Value",
+      "Unit",
+      "Recorded At",
+    ];
+
+    const rows = readings.map((item) => [
+      item.deviceId,
+      item.sensorType,
+      item.value,
+      item.unit,
+      item.recordedAt,
+    ]);
+
+    const csv = [headers, ...rows]
+      .map((row) =>
+        row
+          .map((value) =>
+            '"' + String(value ?? "").replace(/"/g, '""') + '"'
+          )
+          .join(",")
+      )
+      .join("\r\n");
+
+    const blob = new Blob(
+      ["\uFEFF" + csv],
+      { type: "text/csv;charset=utf-8;" }
+    );
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download =
+      "nexusflow-analytics-" +
+      new Date().toISOString().slice(0, 10) +
+      ".csv";
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    URL.revokeObjectURL(url);
+  };
+
+  // Sort historical readings for the chart
+  const analyticsReadings = useMemo(
+    () =>
+      [...(analyticsData?.readings || [])].sort(
+        (a, b) =>
+          new Date(a.recordedAt).getTime() -
+          new Date(b.recordedAt).getTime()
+      ),
+    [analyticsData]
+  );
+
+  const analyticsChartData = {
+    labels: analyticsReadings.map((item) =>
+      new Date(item.recordedAt).toLocaleString([], {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    ),
+    datasets: [
+      {
+        label:
+          analyticsSensor === "All"
+            ? "Sensor Value"
+            : analyticsSensor + " readings",
+        data: analyticsReadings.map((item) => item.value),
+        borderColor: "#22d3ee",
+        backgroundColor: "rgba(34, 211, 238, 0.12)",
+        tension: 0.35,
+        fill: true,
+        pointRadius: 2,
+        pointHoverRadius: 5,
+      },
+    ],
+  };
+
+  const analyticsSummary = analyticsData?.summary || {};
+  const analyticsStats = analyticsData?.sensorStatistics || [];
+
+  const analyticsSensorOptions = [
+    ...new Set([
+      ...devices.map((device) => device.type),
+      ...(analyticsData?.sensorStatistics || []).map(
+        (item) => item.sensorType
+      ),
+    ]),
+  ].filter(Boolean);
+
+  const analyticsChartOptions = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+    },
+    scales: {
+      x: {
+        grid: { display: false },
+        ticks: {
+          color: "#8b91a7",
+          maxTicksLimit: 8,
+        },
+      },
+      y: {
+        grid: { color: "rgba(148, 163, 184, 0.1)" },
+        ticks: { color: "#8b91a7" },
+      },
+    },
   };
 
   const onlineDevices = devices.filter(
@@ -1160,6 +1378,396 @@ function App() {
                   No telemetry data available.
                 </div>
               )}
+            </div>
+          </div>
+        </section>
+
+
+        {/* Advanced Analytics & Reports */}
+        <section
+          className="panel"
+          style={{ marginBottom: 24, padding: 22 }}
+        >
+          <div
+            className="panel-header"
+            style={{ alignItems: "center", flexWrap: "wrap" }}
+          >
+            <div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 9,
+                }}
+              >
+                <BarChart3 size={20} />
+                <h3>Advanced Analytics &amp; Reports</h3>
+              </div>
+              <p>
+                Historical sensor insights, statistics and CSV reports.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              className="refresh-button"
+              onClick={exportAnalyticsCSV}
+              disabled={
+                !analyticsData?.readings?.length ||
+                analyticsLoading
+              }
+            >
+              <Download size={16} />
+              Export CSV
+            </button>
+          </div>
+
+          {/* Analytics Filters */}
+          <div
+            style={{
+              display: "flex",
+              gap: 12,
+              flexWrap: "wrap",
+              alignItems: "center",
+              margin: "18px 0",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                gap: 6,
+                alignItems: "center",
+              }}
+            >
+              <CalendarDays size={17} />
+              <strong style={{ fontSize: 13 }}>
+                Date Range
+              </strong>
+            </div>
+
+            {[
+              { value: "1", label: "24 Hours" },
+              { value: "7", label: "7 Days" },
+              { value: "30", label: "30 Days" },
+              { value: "all", label: "All Time" },
+            ].map((range) => (
+              <button
+                key={range.value}
+                type="button"
+                className={
+                  "alert-filter-button " +
+                  (analyticsRange === range.value ? "selected" : "")
+                }
+                onClick={() => setAnalyticsRange(range.value)}
+              >
+                {range.label}
+              </button>
+            ))}
+
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 7,
+                flexWrap: "wrap",
+              }}
+            >
+              <Filter size={16} />
+
+              <select
+                value={analyticsSensor}
+                onChange={(event) =>
+                  setAnalyticsSensor(event.target.value)
+                }
+                aria-label="Filter by sensor"
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: 8,
+                  background: "#111827",
+                  color: "inherit",
+                  border: "1px solid rgba(148,163,184,.25)",
+                }}
+              >
+                <option value="All">All Sensors</option>
+
+                {analyticsSensorOptions.map((sensor) => (
+                  <option key={sensor} value={sensor}>
+                    {sensor}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={analyticsDevice}
+                onChange={(event) =>
+                  setAnalyticsDevice(event.target.value)
+                }
+                aria-label="Filter by device"
+                style={{
+                  padding: "9px 12px",
+                  borderRadius: 8,
+                  background: "#111827",
+                  color: "inherit",
+                  border: "1px solid rgba(148,163,184,.25)",
+                }}
+              >
+                <option value="All">All Devices</option>
+
+                {devices.map((device) => (
+                  <option
+                    key={device.deviceId}
+                    value={device.deviceId}
+                  >
+                    {device.deviceId}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {analyticsError && (
+            <div className="error-banner">
+              <AlertCircle size={17} />
+              {analyticsError}
+            </div>
+          )}
+
+          {/* Summary Cards */}
+          <div
+            className="stats-grid"
+            style={{ marginBottom: 18 }}
+          >
+            <div className="stat-card">
+              <div className="stat-top">
+                <span>Total Readings</span>
+                <div className="stat-icon blue">
+                  <Activity size={19} />
+                </div>
+              </div>
+
+              <h2>
+                {analyticsLoading
+                  ? "—"
+                  : (
+                      analyticsSummary.totalReadings ?? 0
+                    ).toLocaleString()}
+              </h2>
+
+              <p className="stat-caption">
+                Matching records
+              </p>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-top">
+                <span>Average</span>
+                <div className="stat-icon purple">
+                  <BarChart3 size={19} />
+                </div>
+              </div>
+
+              <h2>
+                {analyticsLoading
+                  ? "—"
+                  : Number(
+                      analyticsSummary.average || 0
+                    ).toFixed(2)}
+              </h2>
+
+              <p className="stat-caption">
+                Across selected readings
+              </p>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-top">
+                <span>Minimum</span>
+                <div className="stat-icon green">
+                  <Wifi size={19} />
+                </div>
+              </div>
+
+              <h2>
+                {analyticsLoading
+                  ? "—"
+                  : analyticsSummary.minimum ?? "—"}
+              </h2>
+
+              <p className="stat-caption">
+                Lowest recorded value
+              </p>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-top">
+                <span>Maximum</span>
+                <div className="stat-icon orange">
+                  <Activity size={19} />
+                </div>
+              </div>
+
+              <h2>
+                {analyticsLoading
+                  ? "—"
+                  : analyticsSummary.maximum ?? "—"}
+              </h2>
+
+              <p className="stat-caption">
+                Highest recorded value
+              </p>
+            </div>
+          </div>
+
+          {/* Historical Chart and Sensor Statistics */}
+          <div
+            className="content-grid"
+            style={{ marginBottom: 18 }}
+          >
+            <div className="panel chart-panel">
+              <div className="panel-header">
+                <div>
+                  <h3>Historical Readings</h3>
+                  <p>
+                    Values over the selected period
+                  </p>
+                </div>
+
+                <span className="device-count">
+                  {analyticsData?.returnedReadings ?? 0} loaded
+                </span>
+              </div>
+
+              <div className="chart-container">
+                {analyticsLoading ? (
+                  <div className="empty-chart">
+                    <LoaderCircle
+                      className="spin"
+                      size={26}
+                    />
+                    <p>Loading analytics...</p>
+                  </div>
+                ) : analyticsReadings.length > 0 ? (
+                  <Line
+                    data={analyticsChartData}
+                    options={analyticsChartOptions}
+                  />
+                ) : (
+                  <div className="empty-chart">
+                    <Activity size={26} />
+                    <p>No readings found for this filter.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="panel activity-panel">
+              <div className="panel-header">
+                <div>
+                  <h3>Sensor-wise Statistics</h3>
+                  <p>
+                    Average, minimum and maximum
+                  </p>
+                </div>
+              </div>
+
+              <div className="activity-list">
+                {analyticsStats.map((stat) => (
+                  <div
+                    className="activity-item"
+                    key={stat.sensorType}
+                    style={{ alignItems: "flex-start" }}
+                  >
+                    <div className="activity-icon">
+                      <Activity size={16} />
+                    </div>
+
+                    <div className="activity-info">
+                      <strong>{stat.sensorType}</strong>
+                      <span>
+                        {stat.totalReadings} readings
+                      </span>
+                      <span>
+                        Avg{" "}
+                        {Number(stat.average || 0).toFixed(2)}{" "}
+                        {stat.unit || ""}
+                      </span>
+                    </div>
+
+                    <div
+                      className="activity-value"
+                      style={{
+                        fontSize: 12,
+                        textAlign: "right",
+                      }}
+                    >
+                      Min {stat.minimum}
+                      <br />
+                      Max {stat.maximum}
+                    </div>
+                  </div>
+                ))}
+
+                {!analyticsStats.length &&
+                  !analyticsLoading && (
+                    <div className="empty-activity">
+                      No sensor statistics available.
+                    </div>
+                  )}
+              </div>
+            </div>
+          </div>
+
+          {/* Historical Data Table */}
+          <div
+            className="panel device-history-panel"
+            style={{ padding: 16 }}
+          >
+            <div className="panel-header">
+              <div>
+                <h3>Historical Data</h3>
+                <p>
+                  Latest matching telemetry records
+                </p>
+              </div>
+
+              <span className="device-count">
+                {analyticsData?.returnedReadings ?? 0} records
+              </span>
+            </div>
+
+            <div className="table-wrapper">
+              <table className="device-table">
+                <thead>
+                  <tr>
+                    <th>DEVICE</th>
+                    <th>SENSOR</th>
+                    <th>VALUE</th>
+                    <th>UNIT</th>
+                    <th>RECORDED AT</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {(analyticsData?.readings || [])
+                    .slice(0, 12)
+                    .map((reading, index) => (
+                      <tr key={reading._id || index}>
+                        <td>{reading.deviceId}</td>
+                        <td>{reading.sensorType}</td>
+                        <td>{reading.value}</td>
+                        <td>{reading.unit}</td>
+                        <td>{formatTime(reading.recordedAt)}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+
+              {!analyticsLoading &&
+                !analyticsData?.readings?.length && (
+                  <div className="empty-table">
+                    No historical records available for this selection.
+                  </div>
+                )}
             </div>
           </div>
         </section>
