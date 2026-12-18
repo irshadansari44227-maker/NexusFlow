@@ -1,3 +1,4 @@
+
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { io } from "socket.io-client";
@@ -26,16 +27,19 @@ import {
   CalendarDays,
   Filter,
 } from "lucide-react";
+
 import {
   Chart as ChartJS,
   CategoryScale,
   LinearScale,
   PointElement,
   LineElement,
+  BarElement,
   Tooltip,
   Legend,
 } from "chart.js";
-import { Line } from "react-chartjs-2";
+
+import { Line, Bar } from "react-chartjs-2";
 import "./App.css";
 
 ChartJS.register(
@@ -43,6 +47,7 @@ ChartJS.register(
   LinearScale,
   PointElement,
   LineElement,
+  BarElement,
   Tooltip,
   Legend
 );
@@ -74,13 +79,17 @@ function applyReadingToAlerts(currentAlerts, reading) {
   const sensorType = reading.sensorType?.toLowerCase();
   const threshold = ALERT_THRESHOLDS[sensorType];
 
-  if (threshold === undefined || !reading.deviceId) return currentAlerts;
+  if (threshold === undefined || !reading.deviceId) {
+    return currentAlerts;
+  }
 
   const alertKey = `${reading.deviceId}::${sensorType}`;
   const isAboveLimit = Number(reading.value) > threshold;
 
   const activeAlertIndex = currentAlerts.findIndex(
-    (alert) => alert.alertKey === alertKey && alert.status === "active"
+    (alert) =>
+      alert.alertKey === alertKey &&
+      alert.status === "active"
   );
 
   if (isAboveLimit) {
@@ -108,7 +117,8 @@ function applyReadingToAlerts(currentAlerts, reading) {
         unit: reading.unit,
         threshold,
         status: "active",
-        createdAt: reading.recordedAt || new Date().toISOString(),
+        createdAt:
+          reading.recordedAt || new Date().toISOString(),
         resolvedAt: null,
       },
       ...currentAlerts,
@@ -121,7 +131,8 @@ function applyReadingToAlerts(currentAlerts, reading) {
         ? {
             ...alert,
             status: "resolved",
-            resolvedAt: reading.recordedAt || new Date().toISOString(),
+            resolvedAt:
+              reading.recordedAt || new Date().toISOString(),
           }
         : alert
     );
@@ -138,7 +149,8 @@ function buildAlertsFromReadings(readings) {
         new Date(b.recordedAt).getTime()
     )
     .reduce(
-      (alerts, reading) => applyReadingToAlerts(alerts, reading),
+      (alerts, reading) =>
+        applyReadingToAlerts(alerts, reading),
       []
     );
 }
@@ -155,13 +167,13 @@ function App() {
   const [formError, setFormError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
 
-  // Individual device monitoring states
+  // Individual device monitoring
   const [selectedDevice, setSelectedDevice] = useState(null);
   const [deviceTelemetry, setDeviceTelemetry] = useState([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
 
-  // Smart sensor alert states
+  // Smart sensor alerts
   const [alerts, setAlerts] = useState(() => {
     try {
       return JSON.parse(
@@ -174,7 +186,7 @@ function App() {
 
   const [alertFilter, setAlertFilter] = useState("all");
 
-  // Advanced Analytics & Reports
+  // Advanced Analytics
   const [analyticsRange, setAnalyticsRange] = useState("7");
   const [analyticsSensor, setAnalyticsSensor] = useState("All");
   const [analyticsDevice, setAnalyticsDevice] = useState("All");
@@ -182,6 +194,7 @@ function App() {
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState("");
 
+  // Save alerts
   useEffect(() => {
     window.localStorage.setItem(
       "nexusflow-alerts",
@@ -189,54 +202,56 @@ function App() {
     );
   }, [alerts]);
 
+  // Fetch dashboard data
   const fetchDashboardData = async () => {
-  try {
-    setError("");
+    try {
+      setError("");
 
-    const [deviceResponse, telemetryResponse] = await Promise.all([
-      axios.get(`${API_URL}/devices`),
-      axios.get(`${API_URL}/telemetry`),
-    ]);
+      const [deviceResponse, telemetryResponse] =
+        await Promise.all([
+          axios.get(`${API_URL}/devices`),
+          axios.get(`${API_URL}/telemetry`),
+        ]);
 
-    // Devices response
-    const deviceData = deviceResponse.data;
+      const deviceData = deviceResponse.data;
 
-    const fetchedDevices = Array.isArray(deviceData)
-      ? deviceData
-      : deviceData.devices || deviceData.data || [];
+      const fetchedDevices = Array.isArray(deviceData)
+        ? deviceData
+        : deviceData.devices || deviceData.data || [];
 
-    setDevices(fetchedDevices);
+      setDevices(fetchedDevices);
 
-    // Telemetry response - support different API response formats
-    const telemetryData = telemetryResponse.data;
+      const telemetryData = telemetryResponse.data;
 
-    const fetchedReadings = Array.isArray(telemetryData)
-      ? telemetryData
-      : telemetryData.telemetry ||
-        telemetryData.readings ||
-        telemetryData.data ||
-        [];
+      const fetchedReadings = Array.isArray(telemetryData)
+        ? telemetryData
+        : telemetryData.telemetry ||
+          telemetryData.readings ||
+          telemetryData.data ||
+          [];
 
-    setTelemetry(fetchedReadings);
+      setTelemetry(fetchedReadings);
 
-    // Build alerts from existing readings
-    setAlerts((current) =>
-      current.length > 0
-        ? current
-        : buildAlertsFromReadings(fetchedReadings)
-    );
+      setAlerts((current) =>
+        current.length > 0
+          ? current
+          : buildAlertsFromReadings(fetchedReadings)
+      );
+    } catch (err) {
+      console.error(
+        "Dashboard API Error:",
+        err.response?.data || err
+      );
 
-  } catch (err) {
-    console.error("Dashboard API Error:", err.response?.data || err);
+      setError(
+        err.response?.data?.message ||
+          "Unable to connect to the server. Make sure the NexusFlow backend is running."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
 
-    setError(
-      err.response?.data?.message ||
-      "Unable to connect to the server. Make sure the NexusFlow backend is running."
-    );
-  } finally {
-    setLoading(false);
-  }
-};
   useEffect(() => {
     fetchDashboardData();
   }, []);
@@ -277,7 +292,9 @@ function App() {
         }
 
         if (
-          current.some((item) => item._id === newReading._id)
+          current.some(
+            (item) => item._id === newReading._id
+          )
         ) {
           return current;
         }
@@ -289,7 +306,8 @@ function App() {
     socket.on("device-added", (newDevice) => {
       setDevices((current) => {
         const exists = current.some(
-          (device) => device.deviceId === newDevice.deviceId
+          (device) =>
+            device.deviceId === newDevice.deviceId
         );
 
         return exists ? current : [newDevice, ...current];
@@ -299,7 +317,8 @@ function App() {
     socket.on("device-status-updated", (updatedDevice) => {
       setDevices((current) => {
         const exists = current.some(
-          (device) => device.deviceId === updatedDevice.deviceId
+          (device) =>
+            device.deviceId === updatedDevice.deviceId
         );
 
         if (!exists) return [updatedDevice, ...current];
@@ -319,7 +338,10 @@ function App() {
     });
 
     socket.on("connect_error", (err) => {
-      console.error("Socket connection error:", err.message);
+      console.error(
+        "Socket connection error:",
+        err.message
+      );
     });
 
     return () => socket.disconnect();
@@ -356,6 +378,7 @@ function App() {
     setDetailError("");
   };
 
+  // Add device form
   const handleInputChange = (event) => {
     const { name, value } = event.target;
 
@@ -447,8 +470,6 @@ function App() {
     }
   };
 
-
-  
   // Advanced Analytics API
   useEffect(() => {
     let cancelled = false;
@@ -458,7 +479,6 @@ function App() {
       setAnalyticsError("");
 
       try {
-        // "All" filters backend ko send nahi karne hain.
         const params = {
           limit: 5000,
         };
@@ -512,7 +532,7 @@ function App() {
     };
   }, [analyticsRange, analyticsSensor, analyticsDevice]);
 
-  // Export analytics data to CSV
+  // Export analytics to CSV
   const exportAnalyticsCSV = () => {
     const readings = analyticsData?.readings || [];
 
@@ -537,8 +557,11 @@ function App() {
     const csv = [headers, ...rows]
       .map((row) =>
         row
-          .map((value) =>
-            '"' + String(value ?? "").replace(/"/g, '""') + '"'
+          .map(
+            (value) =>
+              '"' +
+              String(value ?? "").replace(/"/g, '""') +
+              '"'
           )
           .join(",")
       )
@@ -565,76 +588,195 @@ function App() {
     URL.revokeObjectURL(url);
   };
 
-  // Sort historical readings for the chart
-  const analyticsReadings = useMemo(
-    () =>
-      [...(analyticsData?.readings || [])].sort(
-        (a, b) =>
-          new Date(a.recordedAt).getTime() -
-          new Date(b.recordedAt).getTime()
-      ),
-    [analyticsData]
-  );
-
-  const analyticsChartData = {
-    labels: analyticsReadings.map((item) =>
-      new Date(item.recordedAt).toLocaleString([], {
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    ),
-    datasets: [
-      {
-        label:
-          analyticsSensor === "All"
-            ? "Sensor Value"
-            : analyticsSensor + " readings",
-        data: analyticsReadings.map((item) => item.value),
-        borderColor: "#22d3ee",
-        backgroundColor: "rgba(34, 211, 238, 0.12)",
-        tension: 0.35,
-        fill: true,
-        pointRadius: 2,
-        pointHoverRadius: 5,
-      },
-    ],
-  };
-
+  // Analytics summary
   const analyticsSummary = analyticsData?.summary || {};
   const analyticsStats = analyticsData?.sensorStatistics || [];
 
   const analyticsSensorOptions = [
     ...new Set([
       ...devices.map((device) => device.type),
-      ...(analyticsData?.sensorStatistics || []).map(
-        (item) => item.sensorType
-      ),
+      ...analyticsStats.map((item) => item.sensorType),
     ]),
   ].filter(Boolean);
 
+  // Analytics chart options
   const analyticsChartOptions = {
     responsive: true,
     maintainAspectRatio: false,
+    interaction: {
+      intersect: false,
+      mode: "index",
+    },
     plugins: {
-      legend: { display: false },
+      legend: {
+        display: false,
+      },
+      tooltip: {
+        enabled: true,
+      },
     },
     scales: {
       x: {
-        grid: { display: false },
+        grid: {
+          display: false,
+        },
         ticks: {
           color: "#8b91a7",
           maxTicksLimit: 8,
+          maxRotation: 35,
+          minRotation: 0,
         },
       },
       y: {
-        grid: { color: "rgba(148, 163, 184, 0.1)" },
-        ticks: { color: "#8b91a7" },
+        grid: {
+          color: "rgba(148, 163, 184, 0.1)",
+        },
+        ticks: {
+          color: "#8b91a7",
+        },
       },
     },
   };
 
+  // Prepare separate sensor trend charts
+  const analyticsSensorCharts = useMemo(() => {
+    const readings = [
+      ...(analyticsData?.readings || []),
+    ]
+      .filter(
+        (item) =>
+          item.sensorType &&
+          Number.isFinite(Number(item.value)) &&
+          item.recordedAt
+      )
+      .sort(
+        (a, b) =>
+          new Date(a.recordedAt).getTime() -
+          new Date(b.recordedAt).getTime()
+      );
+
+    const bucketType =
+      analyticsRange === "1" ? "hour" : "day";
+
+    const sensorGroups = new Map();
+
+    readings.forEach((reading) => {
+      const date = new Date(reading.recordedAt);
+
+      if (Number.isNaN(date.getTime())) return;
+
+      const bucketKey =
+        bucketType === "hour"
+          ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}-${date.getHours()}`
+          : `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+
+      const bucketLabel =
+        bucketType === "hour"
+          ? date.toLocaleString([], {
+              month: "short",
+              day: "numeric",
+              hour: "2-digit",
+            })
+          : date.toLocaleDateString([], {
+              month: "short",
+              day: "numeric",
+            });
+
+      const sensorType = reading.sensorType;
+
+      if (!sensorGroups.has(sensorType)) {
+        sensorGroups.set(sensorType, new Map());
+      }
+
+      const buckets = sensorGroups.get(sensorType);
+
+      if (!buckets.has(bucketKey)) {
+        buckets.set(bucketKey, {
+          label: bucketLabel,
+          timestamp: date.getTime(),
+          sum: 0,
+          count: 0,
+        });
+      }
+
+      const bucket = buckets.get(bucketKey);
+
+      bucket.sum += Number(reading.value);
+      bucket.count += 1;
+    });
+
+    return Array.from(sensorGroups.entries()).map(
+      ([sensorType, buckets]) => {
+        const points = Array.from(buckets.values()).sort(
+          (a, b) => a.timestamp - b.timestamp
+        );
+
+        const color =
+          sensorType.toLowerCase() === "temperature"
+            ? "#fb923c"
+            : sensorType.toLowerCase() === "humidity"
+            ? "#22d3ee"
+            : "#8b5cf6";
+
+        return {
+          sensorType,
+          count: points.reduce(
+            (total, point) => total + point.count,
+            0
+          ),
+          data: {
+            labels: points.map((point) => point.label),
+            datasets: [
+              {
+                label: `${sensorType} Average`,
+                data: points.map(
+                  (point) => point.sum / point.count
+                ),
+                borderColor: color,
+                backgroundColor: color + "22",
+                tension: 0.35,
+                fill: true,
+                pointRadius: 3,
+                pointHoverRadius: 6,
+                spanGaps: true,
+              },
+            ],
+          },
+        };
+      }
+    );
+  }, [analyticsData, analyticsRange]);
+
+  // Device-wise comparison chart
+  const analyticsDeviceChartData = useMemo(() => {
+    const statistics = [
+      ...(analyticsData?.deviceStatistics || []),
+    ].sort(
+      (a, b) => b.totalReadings - a.totalReadings
+    );
+
+    return {
+      labels: statistics.map((item) => item.deviceId),
+      datasets: [
+        {
+          label: "Total Readings",
+          data: statistics.map(
+            (item) => item.totalReadings
+          ),
+          backgroundColor: [
+            "#8b5cf6",
+            "#22d3ee",
+            "#fb923c",
+            "#34d399",
+            "#f472b6",
+          ],
+          borderRadius: 6,
+        },
+      ],
+    };
+  }, [analyticsData]);
+
+  // Main dashboard statistics
   const onlineDevices = devices.filter(
     (device) => device.status === "online"
   ).length;
@@ -649,7 +791,8 @@ function App() {
   );
 
   const latestHumidity = telemetry.find(
-    (item) => item.sensorType?.toLowerCase() === "humidity"
+    (item) =>
+      item.sensorType?.toLowerCase() === "humidity"
   );
 
   const temperatureReadings = useMemo(
@@ -674,7 +817,9 @@ function App() {
     datasets: [
       {
         label: "Temperature (°C)",
-        data: temperatureReadings.map((item) => item.value),
+        data: temperatureReadings.map(
+          (item) => item.value
+        ),
         borderColor: "#8b5cf6",
         backgroundColor: "rgba(139, 92, 246, 0.15)",
         tension: 0.4,
@@ -698,7 +843,9 @@ function App() {
 
   const deviceSensorTypes = [
     ...new Set(
-      sortedDeviceReadings.map((item) => item.sensorType)
+      sortedDeviceReadings.map(
+        (item) => item.sensorType
+      )
     ),
   ];
 
@@ -710,47 +857,57 @@ function App() {
         second: "2-digit",
       })
     ),
-    datasets: deviceSensorTypes.map((sensorType, index) => {
-      const unit =
-        sortedDeviceReadings.find(
-          (item) => item.sensorType === sensorType
-        )?.unit || "";
+    datasets: deviceSensorTypes.map(
+      (sensorType, index) => {
+        const unit =
+          sortedDeviceReadings.find(
+            (item) => item.sensorType === sensorType
+          )?.unit || "";
 
-      return {
-        label: `${sensorType} (${unit})`,
-        data: sortedDeviceReadings.map((item) =>
-          item.sensorType === sensorType
-            ? item.value
-            : null
-        ),
-        borderColor:
-          chartColors[index % chartColors.length],
-        backgroundColor:
-          chartColors[index % chartColors.length] + "22",
-        tension: 0.35,
-        spanGaps: false,
-        pointRadius: 3,
-        pointHoverRadius: 6,
-      };
-    }),
+        return {
+          label: `${sensorType} (${unit})`,
+          data: sortedDeviceReadings.map((item) =>
+            item.sensorType === sensorType
+              ? item.value
+              : null
+          ),
+          borderColor:
+            chartColors[index % chartColors.length],
+          backgroundColor:
+            chartColors[index % chartColors.length] + "22",
+          tension: 0.35,
+          spanGaps: false,
+          pointRadius: 3,
+          pointHoverRadius: 6,
+        };
+      }
+    ),
   };
 
   const chartOptions = {
     responsive: true,
     maintainAspectRatio: false,
     plugins: {
-      legend: { display: false },
+      legend: {
+        display: false,
+      },
     },
     scales: {
       x: {
-        grid: { display: false },
-        ticks: { color: "#8b91a7" },
+        grid: {
+          display: false,
+        },
+        ticks: {
+          color: "#8b91a7",
+        },
       },
       y: {
         grid: {
           color: "rgba(148, 163, 184, 0.1)",
         },
-        ticks: { color: "#8b91a7" },
+        ticks: {
+          color: "#8b91a7",
+        },
       },
     },
   };
@@ -760,12 +917,14 @@ function App() {
     plugins: {
       legend: {
         display: true,
-        labels: { color: "#aab1c5" },
+        labels: {
+          color: "#aab1c5",
+        },
       },
     },
   };
 
-  // Latest reading for every sensor type of selected device
+  // Latest reading for selected device
   const latestDeviceReadings = deviceSensorTypes.map(
     (sensorType) => {
       const reading = [...deviceTelemetry]
@@ -782,6 +941,7 @@ function App() {
     }
   );
 
+  // Alert statistics
   const activeAlertCount = alerts.filter(
     (alert) => alert.status === "active"
   ).length;
@@ -849,7 +1009,9 @@ function App() {
           <div>
             <p className="breadcrumb">
               Workspace /{" "}
-              {selectedDevice ? "Device Details" : "Overview"}
+              {selectedDevice
+                ? "Device Details"
+                : "Overview"}
             </p>
 
             <h1>IoT Dashboard</h1>
@@ -1073,7 +1235,9 @@ function App() {
             </div>
 
             <h2>{loading ? "—" : devices.length}</h2>
-            <p className="stat-caption">Registered devices</p>
+            <p className="stat-caption">
+              Registered devices
+            </p>
           </div>
 
           <div className="stat-card">
@@ -1119,6 +1283,7 @@ function App() {
           </div>
         </section>
 
+        {/* Sensor Cards */}
         <section className="sensor-grid">
           <div className="sensor-card temperature-card">
             <div className="sensor-heading">
@@ -1268,12 +1433,8 @@ function App() {
 
                   <small>
                     {alert.status === "active"
-                      ? `Detected: ${formatTime(
-                          alert.createdAt
-                        )}`
-                      : `Resolved: ${formatTime(
-                          alert.resolvedAt
-                        )}`}
+                      ? `Detected: ${formatTime(alert.createdAt)}`
+                      : `Resolved: ${formatTime(alert.resolvedAt)}`}
                   </small>
                 </div>
 
@@ -1382,7 +1543,6 @@ function App() {
           </div>
         </section>
 
-
         {/* Advanced Analytics & Reports */}
         <section
           className="panel"
@@ -1390,7 +1550,10 @@ function App() {
         >
           <div
             className="panel-header"
-            style={{ alignItems: "center", flexWrap: "wrap" }}
+            style={{
+              alignItems: "center",
+              flexWrap: "wrap",
+            }}
           >
             <div>
               <div
@@ -1403,6 +1566,7 @@ function App() {
                 <BarChart3 size={20} />
                 <h3>Advanced Analytics &amp; Reports</h3>
               </div>
+
               <p>
                 Historical sensor insights, statistics and CSV reports.
               </p>
@@ -1456,9 +1620,13 @@ function App() {
                 type="button"
                 className={
                   "alert-filter-button " +
-                  (analyticsRange === range.value ? "selected" : "")
+                  (analyticsRange === range.value
+                    ? "selected"
+                    : "")
                 }
-                onClick={() => setAnalyticsRange(range.value)}
+                onClick={() =>
+                  setAnalyticsRange(range.value)
+                }
               >
                 {range.label}
               </button>
@@ -1532,7 +1700,7 @@ function App() {
             </div>
           )}
 
-          {/* Summary Cards */}
+          {/* Analytics Summary Cards */}
           <div
             className="stats-grid"
             style={{ marginBottom: 18 }}
@@ -1618,7 +1786,7 @@ function App() {
             </div>
           </div>
 
-          {/* Historical Chart and Sensor Statistics */}
+          {/* Sensor Trend Charts and Device Comparison */}
           <div
             className="content-grid"
             style={{ marginBottom: 18 }}
@@ -1626,47 +1794,68 @@ function App() {
             <div className="panel chart-panel">
               <div className="panel-header">
                 <div>
-                  <h3>Historical Readings</h3>
+                  <h3>Sensor Performance Trends</h3>
                   <p>
-                    Values over the selected period
+                    {analyticsRange === "1"
+                      ? "Hourly average readings"
+                      : "Daily average readings"}
                   </p>
                 </div>
-
-                <span className="device-count">
-                  {analyticsData?.returnedReadings ?? 0} loaded
-                </span>
               </div>
 
-              <div className="chart-container">
-                {analyticsLoading ? (
-                  <div className="empty-chart">
-                    <LoaderCircle
-                      className="spin"
-                      size={26}
-                    />
-                    <p>Loading analytics...</p>
-                  </div>
-                ) : analyticsReadings.length > 0 ? (
-                  <Line
-                    data={analyticsChartData}
-                    options={analyticsChartOptions}
+              {analyticsLoading ? (
+                <div className="empty-chart">
+                  <LoaderCircle
+                    className="spin"
+                    size={26}
                   />
-                ) : (
-                  <div className="empty-chart">
-                    <Activity size={26} />
-                    <p>No readings found for this filter.</p>
-                  </div>
-                )}
-              </div>
+                  <p>Loading sensor charts...</p>
+                </div>
+              ) : analyticsSensorCharts.length > 0 ? (
+                <div style={{ display: "grid", gap: 24 }}>
+                  {analyticsSensorCharts.map((sensor) => (
+                    <div key={sensor.sensorType}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          marginBottom: 12,
+                          gap: 10,
+                        }}
+                      >
+                        <strong>{sensor.sensorType}</strong>
+
+                        <span className="device-count">
+                          {sensor.count.toLocaleString()} readings
+                        </span>
+                      </div>
+
+                      <div
+                        className="chart-container"
+                        style={{ height: 230 }}
+                      >
+                        <Line
+                          data={sensor.data}
+                          options={analyticsChartOptions}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-chart">
+                  <Activity size={26} />
+                  <p>No sensor readings available.</p>
+                </div>
+              )}
             </div>
 
             <div className="panel activity-panel">
               <div className="panel-header">
                 <div>
                   <h3>Sensor-wise Statistics</h3>
-                  <p>
-                    Average, minimum and maximum
-                  </p>
+                  <p>Average, minimum and maximum</p>
                 </div>
               </div>
 
@@ -1684,7 +1873,7 @@ function App() {
                     <div className="activity-info">
                       <strong>{stat.sensorType}</strong>
                       <span>
-                        {stat.totalReadings} readings
+                        {stat.totalReadings.toLocaleString()} readings
                       </span>
                       <span>
                         Avg{" "}
@@ -1713,6 +1902,61 @@ function App() {
                       No sensor statistics available.
                     </div>
                   )}
+              </div>
+
+              <div style={{ marginTop: 28 }}>
+                <div style={{ marginBottom: 14 }}>
+                  <h3>Device-wise Comparison</h3>
+                  <p>
+                    Total readings generated by each device
+                  </p>
+                </div>
+
+                <div style={{ height: 260 }}>
+                  {analyticsLoading ? (
+                    <div className="empty-chart">
+                      <LoaderCircle
+                        className="spin"
+                        size={24}
+                      />
+                      <p>Loading device comparison...</p>
+                    </div>
+                  ) : analyticsDeviceChartData.labels.length > 0 ? (
+                    <Bar
+                      data={analyticsDeviceChartData}
+                      options={{
+                        ...analyticsChartOptions,
+                        indexAxis: "y",
+                        plugins: {
+                          legend: { display: false },
+                        },
+                        scales: {
+                          x: {
+                            beginAtZero: true,
+                            grid: {
+                              color:
+                                "rgba(148, 163, 184, 0.1)",
+                            },
+                            ticks: {
+                              color: "#8b91a7",
+                            },
+                          },
+                          y: {
+                            grid: { display: false },
+                            ticks: {
+                              color: "#aab1c5",
+                            },
+                          },
+                        },
+                      }}
+                    />
+                  ) : (
+                    <div className="empty-chart">
+                      <Activity size={24} />
+                      <p>No device statistics available.</p>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -1756,7 +2000,9 @@ function App() {
                         <td>{reading.sensorType}</td>
                         <td>{reading.value}</td>
                         <td>{reading.unit}</td>
-                        <td>{formatTime(reading.recordedAt)}</td>
+                        <td>
+                          {formatTime(reading.recordedAt)}
+                        </td>
                       </tr>
                     ))}
                 </tbody>
@@ -2002,8 +2248,7 @@ function App() {
                       <div className="empty-chart">
                         <Activity size={28} />
                         <p>
-                          No sensor readings available for this
-                          device.
+                          No sensor readings available for this device.
                         </p>
                       </div>
                     )}
